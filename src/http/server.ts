@@ -10,6 +10,9 @@ import { incidentView } from "../field/incidents.js";
 import { intakeList } from "../frame/import_receipts.js";
 import { getCampaign } from "../frame/directory.js";
 import { attendance, monitoring } from "../operations/monitor.js";
+import {
+  appointmentsView, closureDetailView, scheduleBoardView, visitBoardView, visitDetailView,
+} from "../operations/visits.js";
 import { runCommand } from "../service/commands.js";
 import { districtStatus, eventView, formView, releaseView, returnDetail, reviewQueue, targetHistory, taskQueue } from "../service/queries.js";
 
@@ -138,6 +141,30 @@ async function handle(request:IncomingMessage,response:ServerResponse,store:Book
   }
   if (kind==="monitor" && id && !tail) {
     respond(response,200,monitoring(store,campaign,id,actor));
+    return;
+  }
+  if (kind==="visit-board" && id && !tail) {
+    respond(response,200,visitBoardView(store,actor,campaign,id));
+    return;
+  }
+  if ((kind==="visit-plan" || kind==="visits") && id && !tail) {
+    respond(response,200,visitBoardView(store,actor,campaign,id));
+    return;
+  }
+  if (kind==="appointments" && id && !tail) {
+    respond(response,200,appointmentsView(store,actor,campaign,id));
+    return;
+  }
+  if (kind==="visit" && id && tail) {
+    respond(response,200,visitDetailView(store,actor,campaign,id,tail));
+    return;
+  }
+  if (kind==="schedule" && id && !tail) {
+    respond(response,200,scheduleBoardView(store,actor,campaign,id));
+    return;
+  }
+  if (kind==="closure" && id && !tail) {
+    respond(response,200,closureDetailView(store,actor,campaign,id));
     return;
   }
   if (kind==="assignment-batches" && id && !tail) {

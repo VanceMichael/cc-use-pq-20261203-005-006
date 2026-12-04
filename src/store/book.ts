@@ -10,6 +10,7 @@ import type { Publications } from "../release/publication.js";
 
 import type { Incidents } from "../field/incidents.js";
 import type { Intakes } from "../frame/import_receipts.js";
+import type { Visits } from "../field/visits.js";
 
 export interface Book {
   incidents: Incidents;
@@ -20,12 +21,14 @@ export interface Book {
   records: Returns;
   review: Review;
   publications: Publications;
+  visits: Visits;
 }
 const empty = (): Book => ({
   incidents:{items:{}},intakes:{},
   directory:{campaigns:{}},roster:{shifts:{},assignments:{},packets:{},batches:{}},
   forms:{versions:{}},records:{entries:{},deliveries:{}},
   review:{decisions:{}},publications:{closures:{},releases:{}},
+  visits:{plans:{},appointments:{},current:{}},
 });
 export interface Change {
   actor: Actor;
@@ -98,10 +101,15 @@ export class BookStore {
   read(): {sequence:number; now:number; state:Book} {
     const row=this.#db.prepare("SELECT sequence,when_ms,payload FROM census_head WHERE id=1").get();
     need(row,"STORE","找不到登记台账",500);
+    const state=JSON.parse(String(row.payload)) as Book;
+    // 兼容基线台账：旧载荷没有访问计划/预约切片时补空结构，首次写入时随台账落盘。
+    if (!state.visits) {
+      state.visits = {plans:{},appointments:{},current:{}};
+    }
     return {
       sequence:Number(row.sequence),
       now:Math.max(Number(row.when_ms),time(this.#clock(),"服务时间")),
-      state:JSON.parse(String(row.payload)) as Book,
+      state,
     };
   }
 

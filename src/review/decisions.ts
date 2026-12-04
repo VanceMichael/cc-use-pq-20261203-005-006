@@ -5,6 +5,8 @@ import { assignmentAt } from "../field/roster.js";
 import type { Roster } from "../field/roster.js";
 import { returnAt } from "../field/returns.js";
 import type { FieldReturn, Returns } from "../field/returns.js";
+import { confirmAppointmentVisit, releaseOtherAppointments } from "../field/visits.js";
+import type { Visits } from "../field/visits.js";
 
 export interface Finding {
   reason: string;
@@ -26,7 +28,7 @@ export interface Review {
   decisions: Record<string, Decision>;
 }
 export function decide(
-  reviews: Review, records: Returns, roster: Roster, campaign: Campaign,
+  reviews: Review, records: Returns, roster: Roster, visits: Visits, campaign: Campaign,
   raw: unknown, actor: Actor, stamp: Mark,
 ): Decision {
   permission(actor,"reviewer");
@@ -56,6 +58,13 @@ export function decide(
   entry.status = result === "accept" ? "accepted" : "returned";
   if (result === "accept") {
     assignment.completed = stamp;
+    // 确认这条真实访问对应的预约时段；未遇见回执同样是已确认的访问事实。
+    confirmAppointmentVisit(visits, roster, entry, stamp);
+    // 回访采到有效答卷：以该答卷作为对象的覆盖结论，释放其余仍未办的预约。
+    if (entry.outcome === "collected") {
+      releaseOtherAppointments(visits, campaign, entry.target, stamp,
+        "有效答卷 " + entry.id + " 已审核接受，释放其余未办预约");
+    }
   }
   return decision;
 }

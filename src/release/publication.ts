@@ -6,6 +6,9 @@ import { targetReturns } from "../field/returns.js";
 import type { Outcome, Returns } from "../field/returns.js";
 import { approved } from "../review/decisions.js";
 import type { Review } from "../review/decisions.js";
+import { coverageBasisFor } from "../field/visits.js";
+import type { CoverageBasis, Visits } from "../field/visits.js";
+import type { Roster } from "../field/roster.js";
 import type { Answers } from "../forms/schema.js";
 
 export interface Coverage {
@@ -19,6 +22,8 @@ export interface Coverage {
   reviewHash: string;
   schema: string;
   answers: Answers;
+  /** 覆盖结论依据：普通接受回执 / 有效答卷结案 / 全时段真实访问齐备 */
+  basis?: CoverageBasis;
 }
 export interface GroupTotal {
   count: number;
@@ -57,30 +62,46 @@ export interface Publications {
   releases: Record<string, Release>;
 }
 
-function resultFor(target: Target, campaign: Campaign, records: Returns, review: Review): Coverage | undefined {
-  const results = targetReturns(records, campaign.id, target.id).filter(item => item.status === "accepted");
-  need(results.length <= 1, "COVERAGE_CONFLICT", "对象存在多条有效登记：" + target.id);
-  const [result] = results;
-  if (!result) {
-    return undefined;
+function coverageRow(
+  target: Target, campaign: Campaign, records: Returns, reviews: Review,
+  roster: Roster, visits: Visits,
+): { row?: Coverage; missingSlots: string[] } {
+  const { basis, missingSlots } = coverageBasisFor(visits, roster, records, reviews, campaign, target);
+  if (!basis) {
+    return { missingSlots };
   }
-  const decision = approved(review, result);
-  return {target:target.id,kind:target.kind,sector:target.sector,outcome:result.outcome,
-    submission:result.id,decision:decision.id,returnHash:result.hash,reviewHash:decision.hash,
-    schema:result.schema,answers:{...result.answers}};
+  if (basis.kind === "accepted-return") {
+    const accepted = targetReturns(records, campaign.id, target.id).filter(item => item.status === "accepted");
+    need(accepted.length <= 1, "COVERAGE_CONFLICT", "对象存在多条有效登记：" + target.id);
+  }
+  const primary = present(records.entries[basis.submission], "覆盖回执");
+  const decision = approved(reviews, primary);
+  const row: Coverage = {
+    target: target.id, kind: target.kind, sector: target.sector, outcome: primary.outcome,
+    submission: primary.id, decision: decision.id, returnHash: primary.hash, reviewHash: decision.hash,
+    schema: primary.schema, answers: { ...primary.answers }, basis,
+  };
+  return { row, missingSlots: [] };
 }
-export function coverageFor(campaign: Campaign, district: string, records: Returns, reviews: Review) {
+export function coverageFor(
+  campaign: Campaign, district: string, records: Returns, reviews: Review,
+  roster: Roster, visits: Visits,
+): { rows: Coverage[]; missing: string[]; missingDetail: string[] } {
   const rows: Coverage[] = [];
   const missing: string[] = [];
-  for (const target of districtTargets(campaign,district)) {
-    const result = resultFor(target,campaign,records,reviews);
-    if (result) {
-      rows.push(result);
+  const missingDetail: string[] = [];
+  for (const target of districtTargets(campaign, district)) {
+    const result = coverageRow(target, campaign, records, reviews, roster, visits);
+    if (result.row) {
+      rows.push(result.row);
     } else {
       missing.push(target.id);
+      missingDetail.push(result.missingSlots.length
+        ? target.id + "（待完成时段：" + result.missingSlots.join("、") + "）"
+        : target.id);
     }
   }
-  return {rows,missing};
+  return { rows, missing, missingDetail };
 }
 export function totals(rows: Coverage[]): GroupTotal {
   const sums: Answers = {};
@@ -110,7 +131,8 @@ export function ensureWritable(publications: Publications,campaign: Campaign,dis
   need(!closureFor(publications,campaign.id,district),"DISTRICT_CLOSED","该区域已封存");
 }
 export function closeDistrict(
-  publications: Publications,campaign: Campaign,records: Returns,reviews: Review,
+  publications: Publications, campaign: Campaign, records: Returns, reviews: Review,
+  roster: Roster, visits: Visits,
   raw:unknown,actor:Actor,stamp:Mark,incidents:Closure["incidents"],
 ): Closure {
   permission(actor,"coordinator");
@@ -122,8 +144,8 @@ export function closeDistrict(
   need(!publications.closures[id],"CLOSURE_EXISTS","封存编号已使用");
   need(stamp.when>=campaign.closes,"CLOSE_EARLY","须等现场登记期结束后封存");
   const frame=frameReady(campaign);
-  const current=coverageFor(campaign,district,records,reviews);
-  need(!current.missing.length,"COVERAGE_OPEN","仍有未核准对象："+current.missing.slice(0,12).join("、"));
+  const current=coverageFor(campaign,district,records,reviews,roster,visits);
+  need(!current.missing.length,"COVERAGE_OPEN","仍有未核准对象："+current.missingDetail.slice(0,12).join("、"));
   const terms={id,campaign:campaign.id,district,frame,stamp,
     coverage:current.rows,incidents,totals:totals(current.rows)};
   const closure={...terms,hash:digest(terms)};

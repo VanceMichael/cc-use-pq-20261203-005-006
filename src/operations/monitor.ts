@@ -115,8 +115,10 @@ export function attendance(store:BookStore,campaignId:string,district:string,act
     const assignments=byShift.get(shift.id)??[];
     const completed=assignments.filter(x=>x.completed && x.completed.when>=from && x.completed.when<to);
     const withdrawals=assignments.filter(x=>x.withdrawn && x.withdrawn.mark.when>=from && x.withdrawn.mark.when<to);
+    const retained=assignments.filter(x=>!x.withdrawn).length;
     return {id:shift.id,worker:shift.worker,start:Math.max(from,shift.start),end:Math.min(to,shift.end),
-      capacity:shift.capacity,completed:completed.length,withdrawals:withdrawals.length,retained:assignments.filter(x=>!x.withdrawn).length};
+      capacity:shift.capacity,completed:completed.length,withdrawals:withdrawals.length,retained,
+      free:Math.max(0,shift.capacity-retained)};
   }).sort((a,b)=>a.start-b.start || a.id.localeCompare(b.id));
   return {sequence,from,to,rows,completed:boundedSum(rows.map(row=>row.completed)),
     withdrawals:boundedSum(rows.map(row=>row.withdrawals))};

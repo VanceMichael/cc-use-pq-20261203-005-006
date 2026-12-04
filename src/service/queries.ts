@@ -1,12 +1,28 @@
 import { code, enumeration, inDistrict, need, number, permission, present, time } from "../core/values.js";
 import type { Actor } from "../core/values.js";
 import { districtTargets, getCampaign, kinds, targetAt } from "../frame/directory.js";
-import { liveAssignment, shiftLoad } from "../field/roster.js";
+import { liveAssignments, shiftLoad } from "../field/roster.js";
 import { returnAt, targetReturns } from "../field/returns.js";
 import { decisionFor } from "../review/decisions.js";
 import { effectiveForm, previewForm } from "../forms/schema.js";
 import { closureFor, compareRelease, coverageFor, releaseAt } from "../release/publication.js";
+import { slotSummary } from "../field/visits.js";
 import type { BookStore } from "../store/book.js";
+
+export {
+  appointmentsView,
+  visitBoardView,
+  visitDetailView,
+  scheduleBoardView,
+  closureDetailView,
+} from "../operations/visits.js";
+export {
+  visitBoardView as visitBoard,
+  visitDetailView as visitDetail,
+  scheduleBoardView as scheduleBoard,
+  closureDetailView as closureDetail,
+  appointmentsView as appointmentBoard,
+} from "../operations/visits.js";
 
 export function districtStatus(store:BookStore, actor:Actor, campaignId:string, district:string) {
   permission(actor,"reviewer","coordinator","publisher");
@@ -14,15 +30,18 @@ export function districtStatus(store:BookStore, actor:Actor, campaignId:string, 
   const {state,sequence,now}=store.read();
   const campaign=getCampaign(state.directory,campaignId);
   const targets=districtTargets(campaign,district);
-  const cover=coverageFor(campaign,district,state.records,state.review);
+  const cover=coverageFor(campaign,district,state.records,state.review,state.roster,state.visits);
   const rows=targets.map(target=>{
-    const task=liveAssignment(state.roster,campaign.id,target.id);
+    const tasks=liveAssignments(state.roster,campaign.id,target.id);
+    const task=tasks[0];
     const records=targetReturns(state.records,campaign.id,target.id);
     const recent=records.at(-1);
     const closed=cover.rows.find(row=>row.target===target.id);
     const status=closed ? "accepted" : recent?.status==="pending" ? "review"
       : recent?.status==="returned" ? "revisit" : task ? "assigned" : "unassigned";
     return {id:target.id,kind:target.kind,sector:target.sector,status,shift:task?.shift,
+      basis:closed?.basis?.kind,
+      slots:slotSummary(state.visits,state.roster,state.records,state.review,campaign,target).slots,
       review:recent?.status==="returned" ? decisionFor(state.review,recent)?.finding.reason : undefined};
   });
   const frozen=closureFor(state.publications,campaign.id,district);
@@ -39,8 +58,12 @@ export function taskQueue(store:BookStore,actor:Actor,campaignId:string) {
     const tasks=shiftLoad(state.roster,shift.id).map(task=>{
       const target=targetAt(campaign,task.target);
       const prior=targetReturns(state.records,campaign.id,target.id).at(-1);
+      const summary=slotSummary(state.visits,state.roster,state.records,state.review,campaign,target);
       return {id:task.id,target:target.id,kind:target.kind,locator:target.locator,
-        completed:Boolean(task.completed),status:prior?.status,replaces:prior?.status==="returned" ? prior.id : undefined};
+        slot:task.slot ?? state.visits.appointments[task.appointment ?? ""]?.slot,
+        appointment:task.appointment,
+        completed:Boolean(task.completed),status:prior?.status,replaces:prior?.status==="returned" ? prior.id : undefined,
+        slots:summary.slots,slotConfirmed:summary.confirmed,slotRequired:summary.required};
     });
     return {...shift,tasks};
   });
@@ -74,7 +97,8 @@ export function targetHistory(store:BookStore,actor:Actor,campaignId:string,targ
   inDistrict(actor,target.district);
   const items=targetReturns(state.records,campaign.id,target.id);
   if (actor.role==="enumerator") {
-    const owns=items.some(item=>item.agent===actor.id) || liveAssignment(state.roster,campaign.id,target.id)?.worker===actor.id;
+    const owns=items.some(item=>item.agent===actor.id) ||
+      liveAssignments(state.roster,campaign.id,target.id).some(task=>task.worker===actor.id);
     need(owns,"RETURN_SCOPE","不能查看其他登记员的记录",403);
     return {sequence,target,items:items.filter(x=>x.agent===actor.id)
       .map(entry=>({entry,decision:decisionFor(state.review,entry)}))};

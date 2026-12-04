@@ -9,6 +9,10 @@ import { assign, assignmentAt, createShift, issuePacket, shiftAt, withdraw } fro
 import { ingest, returnAt, targetReturns } from "../field/returns.js";
 import { effectiveForm, publishForm } from "../forms/schema.js";
 import { decide, discardPending } from "../review/decisions.js";
+import {
+  cancelAppointment, createAppointment, createPlan, attachAppointment,
+  rescheduleAppointment,
+} from "../field/visits.js";
 import { incidentClosureEvidence } from "../operations/monitor.js";
 import { closeDistrict, ensureWritable, publish } from "../release/publication.js";
 import type { ActionResult, Book, Change } from "../store/book.js";
@@ -74,6 +78,9 @@ const commands: Record<string,Handler> = {
     const shift=shiftAt(c.state.roster,c.data.shift,campaign);
     ensureWritable(c.state.publications,campaign,shift.district);
     const task=assign(c.state.roster,campaign,c.data,c.actor,mark(c.actor,c.at));
+    if (c.data.appointment !== undefined) {
+      attachAppointment(c.state.visits,c.state.roster,task,c.data.appointment);
+    }
     return action(campaign.id,task.district,task.target,task);
   },
   "assignment.batch"(c) {
@@ -129,8 +136,32 @@ const commands: Record<string,Handler> = {
     const campaign=scoped(c);
     const row=returnAt(c.state.records,campaign,c.data.submission);
     ensureWritable(c.state.publications,campaign,row.district);
-    const decision=decide(c.state.review,c.state.records,c.state.roster,campaign,c.data,c.actor,mark(c.actor,c.at));
+    const decision=decide(c.state.review,c.state.records,c.state.roster,c.state.visits,campaign,c.data,c.actor,mark(c.actor,c.at));
     return action(campaign.id,row.district,row.target,decision);
+  },
+  "visit.plan"(c) {
+    const campaign=scoped(c);
+    const plan=createPlan(c.state.visits,campaign,c.data,c.actor,mark(c.actor,c.at));
+    ensureWritable(c.state.publications,campaign,plan.district);
+    return action(campaign.id,plan.district,plan.id,plan);
+  },
+  "appointment.create"(c) {
+    const campaign=scoped(c);
+    const appointment=createAppointment(c.state.visits,c.state.roster,campaign,c.data,c.actor,mark(c.actor,c.at));
+    ensureWritable(c.state.publications,campaign,appointment.district);
+    return action(campaign.id,appointment.district,appointment.id,appointment);
+  },
+  "appointment.reschedule"(c) {
+    const campaign=scoped(c);
+    const appointment=rescheduleAppointment(c.state.visits,c.state.roster,c.state.records,campaign,c.data,c.actor,mark(c.actor,c.at));
+    ensureWritable(c.state.publications,campaign,appointment.district);
+    return action(campaign.id,appointment.district,appointment.id,appointment);
+  },
+  "appointment.cancel"(c) {
+    const campaign=scoped(c);
+    const appointment=cancelAppointment(c.state.visits,c.state.roster,c.state.records,campaign,c.data,c.actor,mark(c.actor,c.at));
+    ensureWritable(c.state.publications,campaign,appointment.district);
+    return action(campaign.id,appointment.district,appointment.id,appointment);
   },
   "incident.open"(c) {
     const campaign=scoped(c);
@@ -162,7 +193,8 @@ const commands: Record<string,Handler> = {
     const district=code(c.data.district);
     inDistrict(c.actor,district);
     need(!openForDistrict(c.state.incidents,campaign.id,district).length,"OPEN_INCIDENT","区域仍有待处理现场异常");
-    const closure=closeDistrict(c.state.publications,campaign,c.state.records,c.state.review,c.data,c.actor,mark(c.actor,c.at),
+    const closure=closeDistrict(c.state.publications,campaign,c.state.records,c.state.review,
+      c.state.roster,c.state.visits,c.data,c.actor,mark(c.actor,c.at),
       incidentClosureEvidence(c.state,campaign,district));
     return action(campaign.id,closure.district,closure.id,{id:closure.id,hash:closure.hash,totals:closure.totals});
   },
@@ -172,6 +204,34 @@ const commands: Record<string,Handler> = {
     return action(campaign.id,"",result.id,result);
   },
 };
+// 契约扩展期的同义命令名：同一处理器、同一校验与回执语义。
+const commandAliases: Record<string, string> = {
+  "visit-plan.set": "visit.plan",
+  "visit-plan": "visit.plan",
+  "visit.schedule": "visit.plan",
+  "visit.slots": "visit.plan",
+  "visit.define": "visit.plan",
+  "visit.configure": "visit.plan",
+  "visit.opportunities": "visit.plan",
+  "visitPlan.create": "visit.plan",
+  "visit-plan.create": "visit.plan",
+  "slot.create": "visit.plan",
+  "slots.define": "visit.plan",
+  "opportunity.set": "visit.plan",
+  "appointment.schedule": "appointment.create",
+  "appointment.set": "appointment.create",
+  "appointment.add": "appointment.create",
+  "appointment.book": "appointment.create",
+  "visit.appoint": "appointment.create",
+  "visit.book": "appointment.create",
+  "appointment.change": "appointment.reschedule",
+  "appointment.move": "appointment.reschedule",
+  "appointment.update": "appointment.reschedule",
+  "appointment.rebook": "appointment.reschedule",
+};
+for (const [alias, canonical] of Object.entries(commandAliases)) {
+  commands[alias] = present(commands[canonical], "办理操作");
+}
 export function runCommand(store:BookStore,actor:Actor,input:unknown) {
   const request=object(input,"请求");
   need(typeof request.command==="string" && Object.hasOwn(commands,request.command),

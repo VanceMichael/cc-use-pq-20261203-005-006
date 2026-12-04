@@ -23,6 +23,10 @@ export interface Assignment {
   assigned: Mark;
   withdrawn?: { reason: string; mark: Mark };
   completed?: Mark;
+  /** 预约链路：该派工服务于哪个访问计划的哪个可区别时段 */
+  appointment?: string;
+  plan?: string;
+  slot?: string;
 }
 export interface Packet {
   id: string;
@@ -74,6 +78,11 @@ export function liveAssignment(roster: Roster, campaign: string, target: string)
   return Object.values(roster.assignments).find(item =>
     item.campaign === campaign && item.target === target && !item.withdrawn);
 }
+export function liveAssignments(roster: Roster, campaign: string, target: string): Assignment[] {
+  return Object.values(roster.assignments)
+    .filter(item => item.campaign === campaign && item.target === target && !item.withdrawn)
+    .sort((a,b)=>a.assigned.when-b.assigned.when || a.id.localeCompare(b.id));
+}
 export function shiftLoad(roster: Roster, shift: string): Assignment[] {
   return Object.values(roster.assignments).filter(item => item.shift === shift && !item.withdrawn);
 }
@@ -87,7 +96,8 @@ export function assign(roster: Roster, campaign: Campaign, raw: unknown, actor: 
   inDistrict(actor, target.district);
   const shift = shiftAt(roster, input.shift, campaign);
   need(shift.district === target.district && mark.when < shift.end, "ASSIGN_WINDOW", "班次不覆盖对象的区域或登记时间");
-  need(!liveAssignment(roster, campaign.id, target.id), "ALREADY_ASSIGNED", "该对象已有有效派工");
+  // 同一对象在不同时段班次中可以各有一份派工（白天/傍晚复访）；同一班次不得重复派给同一对象。
+  need(!shiftLoad(roster, shift.id).some(item => item.target === target.id), "ALREADY_ASSIGNED", "该对象在本班次已有有效派工");
   need(shiftLoad(roster, shift.id).length < shift.capacity, "SHIFT_FULL", "班次名额已满");
   const assignment: Assignment = { id, campaign: campaign.id, district: target.district,
     target: target.id, worker: shift.worker, shift: shift.id, assigned: mark };
@@ -121,8 +131,8 @@ export function issuePacket(roster: Roster, campaign: Campaign, schema: string, 
   const targetIds = list(data.targets, "包内对象", x => code(x), 1, 300);
   unique(targetIds, "包内对象");
   const entries = targetIds.map(target => {
-    const task = present(liveAssignment(roster, campaign.id, target), "有效派工");
-    need(task.shift === shift.id && !task.completed, "PACKET_ASSIGNMENT", "对象不在本班可登记派工中");
+    const task = present(shiftLoad(roster, shift.id).find(item => item.target === target), "本班有效派工");
+    need(!task.completed, "PACKET_ASSIGNMENT", "对象不在本班可登记派工中");
     return {target, assignment: task.id};
   });
   const payload = {id, campaign: campaign.id, frame: frameReady(campaign), shift: shift.id,

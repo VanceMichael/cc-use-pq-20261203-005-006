@@ -2,7 +2,7 @@ import { code, digest, enumeration, inDistrict, list, need, object, permission, 
 import type { Actor, Mark } from "../core/values.js";
 import { targetAt } from "../frame/directory.js";
 import type { Campaign } from "../frame/directory.js";
-import { assignmentAt, liveAssignment } from "./roster.js";
+import { assignmentAt, liveAssignments, liveAssignment } from "./roster.js";
 import type { Roster } from "./roster.js";
 
 export const categories = ["location", "schedule", "contact", "return"] as const;
@@ -54,7 +54,10 @@ export function openIncident(
   need(!book.items[id],"INCIDENT_EXISTS","异常编号已使用");
   const target=targetAt(campaign,input.target);
   inDistrict(actor,target.district);
-  const task=present(liveAssignment(roster,campaign.id,target.id),"对象现场派工");
+  const tasks=liveAssignments(roster,campaign.id,target.id);
+  const task=present(actor.role==="enumerator"
+    ? (tasks.find(item=>item.worker===actor.id) ?? tasks[0])
+    : (tasks[0] ?? liveAssignment(roster,campaign.id,target.id)),"对象现场派工");
   if(actor.role==="enumerator") {
     need(task.worker===actor.id,"ASSIGN_OWNER","非当前派工登记员",403);
   }

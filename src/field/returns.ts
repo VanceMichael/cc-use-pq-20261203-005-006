@@ -55,8 +55,10 @@ export function targetReturns(records: Returns, campaign: string, target: string
 
 function transition(records: Returns, campaign: Campaign, assignment: Assignment, raw: unknown): string | undefined {
   const existing = targetReturns(records, campaign.id, assignment.target);
-  need(!existing.some(entry => entry.status === "pending" || entry.status === "accepted"),
-    "RETURN_ACTIVE", "该对象已有待审核或生效的现场回执");
+  // 同一对象同一时刻只允许一份待审回执；已确认的未遇见/访问回执按时段留存，
+  // 不同时段（白天/傍晚）的复访可以继续上传，计数时再按可区别时段去重。
+  need(!existing.some(entry => entry.status === "pending"),
+    "RETURN_ACTIVE", "该对象已有待审核回执");
   if (raw === undefined) {
     need(!existing.some(item => item.status === "returned" && item.assignment === assignment.id),
       "REPLACEMENT_REQUIRED", "复访须明确关联被退回的回执");
